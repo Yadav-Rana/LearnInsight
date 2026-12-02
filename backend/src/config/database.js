@@ -14,14 +14,19 @@ const connectDB = () => {
   }
 
   connecting = mongoose
-    .connect(config.mongodbUri)
+    .connect(config.mongodbUri, { serverSelectionTimeoutMS: 10000 })
     .then((conn) => {
       console.log(`MongoDB Connected: ${conn.connection.host}`);
       return conn;
     })
     .catch((error) => {
-      console.error(`Error: ${error.message}`);
-      process.exit(1);
+      // Don't process.exit here: on Vercel that kills the function instance and
+      // the in-flight request becomes a bare 500. Reset so the next request
+      // retries, and let the caller decide (server.js exits, the request
+      // middleware in app.js answers 503).
+      console.error(`MongoDB connection error: ${error.message}`);
+      connecting = null;
+      throw error;
     });
   return connecting;
 };

@@ -2,6 +2,10 @@ require("dotenv").config();
 
 const app = require("./app");
 const config = require("./config");
+const connectDB = require("./config/database");
+
+// Locally, fail fast if the database is unreachable at boot.
+connectDB().catch(() => process.exit(1));
 
 // Handle uncaught exceptions
 process.on("uncaughtException", (err) => {

@@ -7,14 +7,14 @@ require("dotenv").config();
 const config = require("./config");
 const connectDB = require("./config/database");
 const routes = require("./routes");
-const { errorHandler, notFound } = require("./middleware");
+const { errorHandler, notFound, AppError } = require("./middleware");
 
 const app = express();
 
-// Start the DB connection here so the app works both under server.js and as
+// Start the DB connection eagerly so the app works both under server.js and as
 // a Vercel serverless entry (which imports this module and never calls listen).
-// Mongoose buffers queries until the connection is ready.
-connectDB();
+// Errors are handled per request below; swallow here to avoid an unhandled rejection.
+connectDB().catch(() => {});
 
 // Security middleware
 app.use(helmet());
@@ -46,6 +46,17 @@ if (config.nodeEnv !== "test") {
     })
   );
 }
+
+// Make every API request wait for the DB connection. On a cold serverless start
+// the first request otherwise races the connect and can fail with a 500.
+app.use("/api/v1", async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch {
+    next(new AppError("Database temporarily unavailable, please retry", 503));
+  }
+});
 
 // API routes
 app.use("/api/v1", routes);

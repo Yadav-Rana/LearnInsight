@@ -86,8 +86,8 @@ export const getMe = createAsyncThunk<
     const response = await api.get<{ success: boolean; user: User }>("/auth/me");
     return { user: response.data.user };
   } catch (error) {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
+    // Don't clear the stored session here: a real 401 is already handled by the
+    // api interceptor, and a transient 5xx/network error shouldn't log the user out.
     const message = error instanceof Error ? error.message : "Failed to get user";
     return rejectWithValue(message);
   }
@@ -133,7 +133,7 @@ export const checkAuth = createAsyncThunk<
   { user: User; token: string } | null,
   void,
   { rejectValue: string }
->("auth/checkAuth", async (_, { dispatch, rejectWithValue }) => {
+>("auth/checkAuth", async () => {
   try {
     const token = localStorage.getItem("token");
     const userStr = localStorage.getItem("user");
@@ -142,9 +142,20 @@ export const checkAuth = createAsyncThunk<
       return null;
     }
 
-    // Verify token is still valid by calling /me
-    const result = await dispatch(getMe()).unwrap();
-    return { user: result.user, token };
+    // Verify token is still valid by calling /me. Called directly (not via the
+    // getMe thunk) so a failed first try doesn't flip auth state mid-retry, and
+    // retried once so a transient server error (e.g. serverless cold start)
+    // doesn't bounce the user to /login.
+    const fetchMe = () => api.get<{ success: boolean; user: User }>("/auth/me");
+    let response;
+    try {
+      response = await fetchMe();
+    } catch {
+      if (!localStorage.getItem("token")) return null; // 401 already cleared it
+      await new Promise((r) => setTimeout(r, 1000));
+      response = await fetchMe();
+    }
+    return { user: response.data.user, token };
   } catch {
     return null;
   }
