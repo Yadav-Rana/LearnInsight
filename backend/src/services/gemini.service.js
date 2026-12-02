@@ -18,16 +18,22 @@ const MODEL_FLASH_PINNED = "gemini-2.5-flash";
 
 const TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS) || 20000;
 
-// Retired model (404), quota exhausted (429) or overloaded (503) → try the next model.
+// Retired model (404), quota exhausted (429), overloaded (503) or past our timeout
+// (504 DEADLINE_EXCEEDED — the SDK forwards httpOptions.timeout as a server-side
+// deadline) → try the next model.
 const isRetryable = (err) =>
-  /NOT_FOUND|no longer available|is not found|not supported|RESOURCE_EXHAUSTED|quota|UNAVAILABLE|high demand|timed? ?out|abort|"code":(404|429|500|503)/i.test(
+  /NOT_FOUND|no longer available|is not found|not supported|RESOURCE_EXHAUSTED|quota|UNAVAILABLE|high demand|DEADLINE_EXCEEDED|deadline expired|timed? ?out|abort|fetch failed|ECONNRESET|ETIMEDOUT|"code":(404|429|500|503|504)/i.test(
     err?.message || ""
   );
 
 async function callGemini({ model, prompt, responseSchema }) {
   const chain = [...new Set([model, MODEL_FLASH, MODEL_FLASH_PINNED, MODEL_LITE])];
   let lastErr;
-  for (const m of chain) {
+  // Free-tier "high demand" spikes often hit every model at once and clear within
+  // seconds, so after the whole chain fails take one more pass after a short pause.
+  const attempts = [...chain, ...chain];
+  for (const [i, m] of attempts.entries()) {
+    if (i === chain.length) await new Promise((r) => setTimeout(r, 3000));
     try {
       const response = await ai.models.generateContent({
         model: m,
